@@ -121,7 +121,35 @@ Lý do chọn, và một rủi ro khi chuyển sang dữ liệu thật.
 
 ## Bonus (nếu làm)
 
-Không làm.
+**Bonus A · Depth Anything V2 trên ảnh MuJoCo và ảnh TUM.** Chạy trên CPU (`torch 2.15.0+cpu`, `transformers 5.27.0`), seed 0, ảnh 320 × 240. File kết quả: `results/depth_hf.json`, `results/depth_hf_metric.json`, `results/tum_hf.csv`, `results/tum_hf.json`.
+
+**A1. Ảnh MuJoCo: mô hình relative (`Depth-Anything-V2-Small-hf`) và metric (`Depth-Anything-V2-Metric-Indoor-Small-hf`), so với predictor giả lập**
+
+| cách căn | DA-V2 relative: AbsRel / δ1 | DA-V2 Metric Indoor: AbsRel / δ1 | giả lập `relative`: AbsRel | giả lập `noisy`: AbsRel |
+|---|---|---|---|---|
+| none | 1.0694 / 0.0416 | 0.2489 / 0.4346 | 0.7454 | 0.2000 |
+| median | 2.3099 / 0.2754 | 0.1267 / 0.7056 | 0.1222 | 0.0419 |
+| lsq_depth | 0.7322 / 0.2227 | 0.1394 / 0.8833 | 0.0786 | 0.0405 |
+| lsq_disparity | 0.0661 / 0.9979 | 0.1625 / 0.6777 | 0.0397 | 0.0397 |
+
+Sai số 3D sau căn chỉnh (`xyz_after_lsq`): relative (căn trên disparity) `xyz_median_m` = 0.2911, `xyz_p95_m` = 0.9946; metric (căn trên depth) `xyz_median_m` = 0.6137, `xyz_p95_m` = 1.1020. Thời gian chạy một ảnh trên CPU: 33.3 s (relative) và 28.3 s (metric), gồm cả nạp mô hình.
+
+- **Mô hình relative** xuất inverse depth chỉ đúng tới phép affine, nên lặp lại đúng quy luật của predictor giả lập `relative`: hàng `none` vô nghĩa (AbsRel 1.0694), `median` còn tệ hơn (2.3099) vì độ dời `t` lớn làm phép nhân tỉ lệ đi sai hướng, `lsq_depth` sai dạng hàm (0.7322), chỉ `lsq_disparity` dùng được (AbsRel 0.0661, δ1 0.9979). So với giả lập (0.0397), mô hình thật kém hơn vì lỗi của nó không phải nhiễu độc lập từng pixel mà là lỗi hình dạng có tương quan (mép vật, mặt phẳng nghiêng, vật xa bị ép phẳng), nên phép khớp 2 tham số không khử được.
+- **Mô hình metric** cho depth theo mét ngay cả khi không có GT: hàng `none` có AbsRel 0.2489, RMSE 1.0621 m, cùng cỡ với predictor `noisy` lệch thang đo (0.2000). Đây là ưu điểm lớn nhất của nó: con số dùng được khi chạy thật. `scale` median là 0.7532, tức mô hình đoán xa hơn thực tế khoảng 1.33 lần trên cảnh này. Sau căn chỉnh, tốt nhất là `median` (0.1267) và `lsq_depth` (0.1394), còn `lsq_disparity` kém hơn (0.1625) vì đầu ra đã là depth chứ không phải inverse depth, khớp sai không gian thì sai dạng hàm. Đúng như lý thuyết ở câu 2: mô hình metric căn trên depth, mô hình relative căn trên disparity.
+- **Vì sao metric sau căn chỉnh vẫn kém relative (0.13 so với 0.066):** mô hình metric phải tự đoán cả thang đo lẫn hình dạng, và học thang đo từ cảnh trong nhà thật. Ảnh render ở đây là mảng màu phẳng, không có kết cấu, ánh sáng hay vật dụng quen thuộc để suy ra kích thước, nên cả hình dạng cũng méo hơn. Vì vậy đây **không phải phép đánh giá công bằng** cho hai mô hình. Số này chỉ cho thấy cơ chế căn chỉnh, không cho thấy chất lượng mô hình trên ảnh thật.
+
+**A2. Ảnh thật TUM: căn mô hình relative bằng chính các điểm depth thưa (`hf_sparse_aligned`, căn trên disparity) so với nội suy thuần**
+
+| mật độ | nearest: AbsRel / RMSE / xyz_p95 | linear: AbsRel / RMSE / xyz_p95 | hf_sparse_aligned: AbsRel / RMSE / xyz_p95 |
+|---|---|---|---|
+| 1 % | 0.0281 / 0.1455 / 0.1416 | 0.0302 / 0.1268 / 0.2621 | 0.0399 / 0.1328 / 0.2806 |
+| 5 % | 0.0126 / 0.0917 / 0.0537 | 0.0146 / 0.0811 / 0.1179 | 0.0399 / 0.1336 / 0.2826 |
+| 10 % | 0.0088 / 0.0718 / 0.0329 | 0.0102 / 0.0639 / 0.0718 | 0.0399 / 0.1346 / 0.2868 |
+
+- Kết quả của mô hình **gần như không đổi theo mật độ** (AbsRel 0.0399 ở cả ba mức). Phép căn chỉnh chỉ có 2 tham số `s`, `t`; 1 % điểm (khoảng 530–600 điểm mỗi khung) đã ước đủ, thêm điểm không sửa được lỗi hình dạng còn lại của mô hình. Đây là cùng hiện tượng ở câu 2b, nhưng trên ảnh thật mức sàn sai số là 0.04 chứ không phải mức nhiễu của predictor giả lập.
+- Nội suy thuần thì ngược lại: càng nhiều điểm càng chính xác (`nearest` AbsRel 0.0281 → 0.0088), vì mỗi điểm thật trực tiếp sửa vùng lân cận của nó. Ở mọi mật độ đã thử, nội suy thắng mô hình về AbsRel và xyz_p95.
+- Mô hình chỉ cạnh tranh khi điểm rất thưa: ở 1 %, RMSE của mô hình (0.1328) đã tốt hơn `nearest` (0.1455) và gần `linear` (0.1268), vì nó cho hình dạng hợp lý ở những vùng cách xa điểm đo. Đuôi `xyz_p95` của mô hình (~0.28 m) vẫn cao, do mép vật bị làm mờ giống nội suy tuyến tính.
+- **Kết luận cho robot:** khi có cảm biến depth cho ≥ 5 % điểm hợp lệ như Kinect, nội suy `nearest` đơn giản vừa nhanh vừa chính xác hơn. Mô hình depth đơn ảnh có ích khi điểm đo cực thưa (LiDAR ít tia, ToF tầm ngắn) hoặc để lấp vùng cảm biến không đo được (kính, mặt đen, quá xa). Hướng tốt hơn là kết hợp: dùng điểm đo thật ở nơi có, và dùng mô hình đã căn để lấp phần còn lại. Ngoài ra, mỗi khung tốn ~30 s trên CPU nên muốn chạy thời gian thực trên robot sẽ cần GPU hoặc mô hình nhỏ hơn.
 
 ## Dùng AI
 
@@ -131,5 +159,6 @@ Có sử dụng hỗ trợ từ AI (Claude Code) cho các công việc:
 - Hỗ trợ viết code cho các phần TODO 1–9 (`camera.py`, `metrics.py`, `stereo.py`, `lidar.py`), chạy kiểm thử và chạy `run_all.py`.
 - Tổng hợp số liệu từ `results.json` vào các bảng.
 - Soạn thảo bản nháp trả lời cho các câu hỏi 1–6.
+- Bonus A: cài `torch`/`transformers`, chạy Depth Anything V2 (relative, Metric Indoor, TUM) và soạn bản nháp mục Bonus.
 
 Bản thân đã trực tiếp kiểm tra lại mã nguồn và nội dung câu trả lời, đối chiếu số liệu với các file kết quả đầu ra và tự quyết định lựa chọn cấu hình LiDAR (0.1 / 0.4).
